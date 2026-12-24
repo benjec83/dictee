@@ -1,0 +1,409 @@
+import { InkPad, drawInk, fitView } from './ink.js';
+import * as speech from './speech.js';
+import { attachStrokes, drawMarks, markAt, TYPES } from './review.js';
+import { typeOf } from './shared.js';
+import { renderHistory } from './history.js';
+
+const $ = (id) => document.getElementById(id);
+const LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'Mix'];
+const TENSES = ['présent', 'passé composé', 'imparfait', 'futur simple', 'futur proche', 'conditionnel',
+  'subjonctif présent', 'plus-que-parfait', 'passé simple', 'Mix'];
+const SPEEDS = [0.75, 1, 1.25];
+const PAUSE_BETWEEN_READS = 1500;
+
+// ---------------------------------------------------------------- settings
+
+const settings = { level: 'A2', tenses: ['présent'], voice: '', speed: 1, spacing: 95 };
+try {
+  Object.assign(settings, JSON.parse(localStorage.getItem('dictee-settings')));
+} catch { /* first run, or storage unavailable */ }
+function save() {
+  try { localStorage.setItem('dictee-settings', JSON.stringify(settings)); } catch { /* not essential */ }
+}
+
+function show(id) {
+  for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id;
+}
+
+// Relative URLs, so the page also works under a Home Assistant ingress path.
+async function request(url, options) {
+  let res;
+  try {
+    res = await fetch(url, options);
+  } catch {
+    throw new Error('Can’t reach the server. Is it running, and is the iPad on the same Wi-Fi?');
+  }
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data) throw new Error(data?.error || 'Something went wrong. Please try again.');
+  return data;
+}
+
+const post = (url, body) => request(url, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+});
+
+// ---------------------------------------------------------------- setup screen
+
+function toggles(parent, values, isOn, onTap, label = (v) => v) {
+  const buttons = values.map((value) => {
+    const b = document.createElement('button');
+    b.textContent = label(value);
+    b.onclick = () => { onTap(value); refresh(); save(); };
+    parent.append(b);
+    return b;
+  });
+  const refresh = () => buttons.forEach((b, i) => b.setAttribute('aria-pressed', isOn(values[i])));
+  refresh();
+  return refresh;
+}
+
+toggles($('levels'), LEVELS, (v) => settings.level === v, (v) => { settings.level = v; });
+toggles($('tenses'), TENSES, (v) => settings.tenses.includes(v), (v) => {
+  if (v === 'Mix') settings.tenses = ['Mix'];
+  else {
+    const set = new Set(settings.tenses.filter((t) => t !== 'Mix'));
+    if (!set.delete(v)) set.add(v);
+    settings.tenses = set.size ? [...set] : [v]; // always keep at least one
+  }
+});
+// The same speed setting appears on the writing and review screens.
+const speedToggles = ['speeds', 'review-speeds'].map((id) => toggles($(id), SPEEDS,
+  (v) => settings.speed === v,
+  (v) => { settings.speed = v; speedToggles.forEach((refresh) => refresh()); },
+  (v) => `${v}×`));
+
+function fillVoices() {
+  const voices = speech.frenchVoices();
+  const select = $('voice');
+  select.replaceChildren();
+  for (const [region, name] of [['FR', 'France'], ['CA', 'Québec'], ['', 'Other']]) {
+    const list = voices.filter((v) => v.region === region);
+    if (!list.length) continue;
+    const group = document.createElement('optgroup');
+    group.label = name;
+    for (const v of list) group.append(new Option(v.name, v.uri));
+    select.append(group);
+  }
+  select.disabled = !voices.length;
+  if (voices.some((v) => v.uri === settings.voice)) select.value = settings.voice;
+  else if (voices.length) select.value = voices[0].uri;
+  $('voice-note').textContent = voices.length
+    ? 'For a more natural voice: iPad Settings › Accessibility › Read & Speak (or Spoken Content) › Voices › French.'
+    : 'No French voice found yet. Add one in iPad Settings › Accessibility › Read & Speak (or Spoken Content) › Voices › French.';
+}
+speech.onVoicesChanged(fillVoices);
+fillVoices();
+$('voice').onchange = () => { settings.voice = $('voice').value; save(); };
+$('test-voice').onclick = () => say('Bonjour ! Prenez votre stylo, nous allons commencer.');
+
+const say = (text) => speech.say(text, { uri: $('voice').value, rate: settings.speed });
+
+// ---------------------------------------------------------------- session
+
+let session = null; // { text, chunks, level, tense }
+const recent = []; // this visit only, so sentences don't repeat
+
+async function create(errorBox, button) {
+  stop();
+  errorBox.textContent = '';
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = 'Writing a sentence…';
+  try {
+    session = await post('api/passage', { level: settings.level, tenses: settings.tenses, recent });
+    recent.push(session.text);
+    if (recent.length > 10) recent.shift();
+    startWriting();
+  } catch (err) {
+    errorBox.textContent = err.message;
+  } finally {
+    button.disabled = false;
+    button.textContent = label;
+  }
+}
+$('create').onclick = () => create($('setup-error'), $('create'));
+$('again').onclick = () => create($('review-error'), $('again'));
+$('change').onclick = () => { stop(); if (review.fromHistory) openHistory(); else show('setup'); };
+$('quit').onclick = () => {
+  if (pad.strokes.length && !confirm('Leave this dictée? Your writing will be lost.')) return;
+  stop();
+  show('setup');
+};
+
+// ---------------------------------------------------------------- playback
+// Steps: full read, each chunk (read twice), final read.
+
+let steps = [];
+let pos = -1;
+let playing = 0; // id of the current playback, 0 when silent
+let playId = 0;
+
+function stop() {
+  playing = 0;
+  $('hear').textContent = 'Hear it again';
+  speech.cancel();
+}
+
+async function play(i) {
+  stop();
+  pos = i;
+  const id = playing = ++playId;
+  const step = steps[i];
+  updatePlayer();
+  let ok = await say(step.text);
+  if (ok && step.kind === 'chunk' && playing === id) {
+    await new Promise((r) => setTimeout(r, PAUSE_BETWEEN_READS));
+    if (playing === id) ok = await say(step.text);
+  }
+  if (playing !== id) return; // replaced or stopped
+  playing = 0;
+  updatePlayer(ok ? '' : 'The voice didn’t play. Check the volume, then tap Replay.');
+}
+
+function updatePlayer(problem) {
+  const step = steps[pos];
+  const next = steps[pos + 1];
+  const chunks = steps.length - 2;
+  $('play').textContent = playing ? 'Stop'
+    : !next ? 'Final read again'
+    : next.kind === 'full' ? 'Listen'
+    : next.kind === 'final' ? 'Final read'
+    : pos === 0 ? 'Start dictation' : `Next chunk (${next.n} of ${chunks})`;
+  $('replay').disabled = pos < 0;
+  $('back').disabled = !(pos > 0 && steps[pos - 1].kind === 'chunk');
+  $('hint').textContent = problem
+    || (!step ? 'First you hear the whole sentence. Just listen.'
+      : step.kind === 'full' ? (playing ? 'Just listen.' : 'Now it’s read in chunks, twice each. Write as you hear it.')
+      : step.kind === 'chunk' ? `Chunk ${step.n} of ${chunks}. Take your time.`
+      : 'Check your work, then tap Done.');
+}
+
+$('play').onclick = () => {
+  if (playing) { stop(); updatePlayer(); } else play(Math.min(pos + 1, steps.length - 1));
+};
+$('replay').onclick = () => play(pos);
+$('back').onclick = () => play(pos - 1);
+
+// Replay on the review screen: the whole sentence, once per tap.
+$('hear').onclick = async () => {
+  if (playing) return stop();
+  $('review-error').textContent = '';
+  const id = playing = ++playId;
+  $('hear').textContent = 'Stop';
+  const ok = await say(review.text);
+  if (playing !== id) return; // stopped, or left the screen
+  stop();
+  if (!ok) $('review-error').textContent = 'The voice didn’t play. Check the volume, then try again.';
+};
+
+// ---------------------------------------------------------------- writing
+
+const pad = new InkPad($('ink'), { spacing: settings.spacing, onChange: updateTools });
+
+function updateTools() {
+  $('undo').disabled = !pad.canUndo;
+  $('done').disabled = !pad.strokes.length;
+}
+function setTool(tool) {
+  pad.tool = tool;
+  $('pen').setAttribute('aria-pressed', tool === 'pen');
+  $('eraser').setAttribute('aria-pressed', tool === 'eraser');
+}
+$('pen').onclick = () => setTool('pen');
+$('eraser').onclick = () => setTool('eraser');
+$('undo').onclick = () => pad.undo();
+$('spacing').value = settings.spacing;
+$('spacing').oninput = (e) => { settings.spacing = pad.spacing = Number(e.target.value); pad.draw(); save(); };
+
+function startWriting() {
+  steps = [
+    { kind: 'full', text: session.text },
+    ...session.chunks.map((text, i) => ({ kind: 'chunk', text, n: i + 1 })),
+    { kind: 'final', text: session.text },
+  ];
+  pos = -1;
+  $('write-error').textContent = '';
+  show('write');
+  pad.clear();
+  setTool('pen');
+  updatePlayer();
+}
+
+$('done').onclick = async () => {
+  stop();
+  updatePlayer();
+  $('write-error').textContent = '';
+  $('marking').hidden = false;
+  try {
+    const { data: image, ...place } = pad.snapshot();
+    const { text, level, tense } = session;
+    const saved = { page: pad.page, shot: place, strokes: pad.strokes };
+    const result = await post('api/mark', { passage: text, level, tense, image, ...saved });
+    startReview({ text, ...saved, ...result });
+    if (!result.id) $('review-error').textContent = 'This session couldn’t be saved to your history.';
+  } catch (err) {
+    $('write-error').textContent = `${err.message} Your writing is still here.`;
+  } finally {
+    $('marking').hidden = true;
+  }
+};
+
+// ---------------------------------------------------------------- review
+
+let review = null; // { id, text, marks, strokes, page, fromHistory }
+let selected = -1;
+
+function startReview({ id, text, translation, page, shot, strokes, marks, score }, fromHistory = false) {
+  // Image pixels -> page units.
+  for (const m of marks) {
+    if (m.box) {
+      m.box = {
+        x1: shot.x + m.box.x1 / shot.scale, y1: shot.y + m.box.y1 / shot.scale,
+        x2: shot.x + m.box.x2 / shot.scale, y2: shot.y + m.box.y2 / shot.scale,
+      };
+    }
+  }
+  review = { id, text, strokes, page, fromHistory, marks: attachStrokes(marks, strokes) };
+  selected = marks.findIndex((m) => typeOf(m) !== 'correct');
+  $('change').textContent = fromHistory ? 'Back to history' : 'Change settings';
+  $('again').hidden = fromHistory;
+  $('review-error').textContent = '';
+  $('translation').textContent = translation || '';
+  $('show-translation').hidden = !translation; // sessions saved before translations existed
+  showTranslation(false);
+  showScore(score);
+  show('review');
+  renderReview();
+}
+
+function showTranslation(on) {
+  $('translation').hidden = !on;
+  $('show-translation').textContent = on ? 'Hide translation' : 'Show translation';
+  $('show-translation').setAttribute('aria-expanded', on);
+}
+$('show-translation').onclick = () => showTranslation($('translation').hidden);
+
+function showScore(score) {
+  $('score').textContent = score.total ? `${score.percent}% · ${score.correct} of ${score.total} words` : 'Not scored';
+  $('score-note').textContent = score.unclear
+    ? `${score.unclear} unclear ${score.unclear === 1 ? 'word' : 'words'} not counted` : '';
+}
+
+const styleKey = (m) => {
+  const type = typeOf(m);
+  return m.punct && type === 'missing' ? 'punctuation' : type;
+};
+
+function renderReview() {
+  const { marks } = review;
+  const used = [...new Set(marks.map(styleKey))];
+  $('legend').replaceChildren(...used.map((key) => {
+    const s = document.createElement('span');
+    s.textContent = TYPES[key].label;
+    s.style.setProperty('--c', TYPES[key].color);
+    return s;
+  }));
+  $('answer').replaceChildren(...marks.flatMap((m, i) => {
+    const b = document.createElement('button');
+    b.textContent = m.expected || m.written || '?';
+    b.className = `${typeOf(m)}${i === selected ? ' selected' : ''}`;
+    b.style.setProperty('--c', TYPES[styleKey(m)].color);
+    b.onclick = () => select(i);
+    return [b, ' '];
+  }));
+
+  const detail = $('detail');
+  detail.replaceChildren();
+  const m = marks[selected];
+  const line = (text, cls) => {
+    const p = document.createElement('p');
+    p.textContent = text;
+    if (cls) p.className = cls;
+    detail.append(p);
+  };
+  if (m) {
+    line(m.type === 'correct' ? m.written : `${m.written || '—'} → ${m.expected || '—'}`, 'pair');
+    line(m.type === 'correct' ? 'Correct'
+      : m.override ? 'You corrected this. It isn’t counted as a mistake.'
+      : `${TYPES[styleKey(m)].label}: ${m.reason}`);
+    if (m.meaning) {
+      const base = m.base ? `, from ${m.base}${m.baseMeaning ? ` (${m.baseMeaning})` : ''}` : '';
+      line(`${m.expected}: “${m.meaning}”${base}`, 'meaning');
+    }
+    if (m.type !== 'correct' && review.id) {
+      const b = document.createElement('button');
+      b.textContent = m.override ? 'Undo my correction'
+        : m.type === 'extra' ? 'I didn’t write this'
+        : m.type === 'missing' ? 'I did write this'
+        : 'I wrote this correctly';
+      b.onclick = () => correct(selected, !m.override, b);
+      detail.append(b);
+    }
+  } else {
+    line('Everything is correct. Tap a word to see how it was read.');
+  }
+  drawReview();
+}
+
+/** Tells the server the app misread a word (or takes that back). */
+async function correct(index, on, button) {
+  const current = review;
+  button.disabled = true;
+  $('review-error').textContent = '';
+  try {
+    const { score } = await post('api/override', { id: current.id, index, on });
+    if (review !== current) return; // moved on to another session meanwhile
+    current.marks[index].override = on;
+    showScore(score);
+    renderReview();
+  } catch (err) {
+    button.disabled = false;
+    $('review-error').textContent = err.message;
+  }
+}
+
+function drawReview() {
+  if (!review || $('review').hidden) return;
+  const ctx = fitView($('marked'), review.page);
+  drawInk(ctx, review.strokes);
+  drawMarks(ctx, review.marks, selected, styleKey);
+}
+
+function select(i) {
+  selected = i;
+  renderReview();
+}
+
+$('marked').onclick = (e) => {
+  const p = fitView.toPage($('marked'), review.page, e);
+  const i = markAt(review.marks, p);
+  if (i >= 0) select(i);
+};
+
+// ---------------------------------------------------------------- history
+
+async function openHistory() {
+  $('setup-error').textContent = '';
+  try {
+    renderHistory($('history-body'), await request('api/history'), openSession);
+    show('history');
+  } catch (err) {
+    $('setup-error').textContent = err.message;
+    show('setup');
+  }
+}
+$('open-history').onclick = openHistory;
+$('close-history').onclick = () => show('setup');
+
+async function openSession(id, errorBox) {
+  errorBox.textContent = '';
+  try {
+    startReview(await request(`api/session?id=${encodeURIComponent(id)}`), true);
+  } catch (err) {
+    errorBox.textContent = err.message;
+  }
+}
+
+new ResizeObserver(() => pad.resize()).observe($('paper'));
+new ResizeObserver(drawReview).observe($('review-paper'));
+updateTools();

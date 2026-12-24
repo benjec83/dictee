@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Dictée">
+<meta name="format-detection" content="telephone=no">
+<title>Dictée</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<main id="setup" class="screen">
+  <div class="card">
+    <h1>Dictée</h1>
+    <p class="sub">One short sentence, 5 to 8 words. Listen, then write it by hand.</p>
+
+    <h2 id="level-label">Level</h2>
+    <div class="chips" id="levels" role="group" aria-labelledby="level-label"></div>
+
+    <h2 id="tense-label">Tenses</h2>
+    <div class="chips" id="tenses" role="group" aria-labelledby="tense-label"></div>
+
+    <h2><label for="voice">Voice</label></h2>
+    <div class="row">
+      <select id="voice"></select>
+      <button id="test-voice" class="quiet">Test</button>
+    </div>
+    <p id="voice-note" class="note"></p>
+
+    <button id="create" class="primary big">Create dictée</button>
+    <button id="open-history" class="quiet wide">History</button>
+    <p id="setup-error" class="error" role="alert"></p>
+  </div>
+</main>
+
+<main id="write" class="screen" hidden>
+  <header class="bar">
+    <button id="play" class="primary"></button>
+    <button id="replay" class="quiet">Replay</button>
+    <button id="back" class="quiet">Back a chunk</button>
+    <div class="seg" id="speeds" role="group" aria-label="Speed"></div>
+    <span id="hint" class="hint" role="status"></span>
+    <button id="quit" class="quiet">Exit</button>
+  </header>
+  <div class="paper" id="paper"><canvas id="ink"></canvas></div>
+  <footer class="bar">
+    <div class="seg" role="group" aria-label="Tool">
+      <button id="pen" aria-pressed="true">Pen</button>
+      <button id="eraser" aria-pressed="false">Eraser</button>
+    </div>
+    <button id="undo" class="quiet">Undo</button>
+    <label class="slider">Lines <input id="spacing" type="range" min="60" max="150" step="5"></label>
+    <span id="write-error" class="error" role="alert"></span>
+    <button id="done" class="primary">Done</button>
+  </footer>
+  <div id="marking" class="overlay" hidden><p>Reading your handwriting…</p></div>
+</main>
+
+<main id="review" class="screen" hidden>
+  <header class="bar">
+    <button id="hear" class="quiet">Hear it again</button>
+    <div class="seg" id="review-speeds" role="group" aria-label="Speed"></div>
+    <strong id="score"></strong>
+    <span id="score-note" class="hint"></span>
+    <button id="change" class="quiet">Change settings</button>
+    <button id="again" class="primary">Another one</button>
+  </header>
+  <div class="paper" id="review-paper"><canvas id="marked"></canvas></div>
+  <section class="results">
+    <p id="answer" class="answer" lang="fr"></p>
+    <div class="translate">
+      <button id="show-translation" class="quiet" aria-controls="translation">Show translation</button>
+      <p id="translation"></p>
+    </div>
+    <div id="detail" class="detail" aria-live="polite"></div>
+    <div id="legend" class="legend"></div>
+    <p id="review-error" class="error" role="alert"></p>
+  </section>
+</main>
+
+<main id="history" class="screen" hidden>
+  <header class="bar">
+    <strong class="grow">History</strong>
+    <button id="close-history" class="primary">Back</button>
+  </header>
+  <div class="scroll"><div class="card" id="history-body"></div></div>
+</main>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

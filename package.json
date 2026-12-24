@@ -1,0 +1,17 @@
+{
+  "name": "dictee",
+  "version": "0.2.0",
+  "private": true,
+  "description": "French dictée practice for iPad",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0"
+  }
+}

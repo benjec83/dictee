@@ -1,0 +1,174 @@
+// Minimal server: serves public/ and proxies two AI calls.
+//
+// Kept add-on friendly: all config comes from environment variables, history is
+// written only to DATA_DIR, logs go to stdout, SIGTERM exits cleanly, and the
+// page uses only relative URLs so it works under a Home Assistant ingress path.
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const ENV_FILE = path.join(ROOT, '.env');
+// Real environment variables win over .env.
+if (existsSync(ENV_FILE)) process.loadEnvFile(ENV_FILE);
+// Home Assistant writes the add-on's settings here at every start.
+if (process.env.OPTIONS_FILE) {
+  const options = JSON.parse(readFileSync(process.env.OPTIONS_FILE, 'utf8'));
+  if (options.anthropic_api_key) process.env.ANTHROPIC_API_KEY = options.anthropic_api_key.trim();
+  if (options.mark_effort) process.env.MARK_EFFORT = options.mark_effort;
+}
+
+const { generatePassage, markHandwriting, UserError, LEVELS, TENSES } = await import('./lib/ai.js');
+const { History } = await import('./lib/history.js');
+const { scoreOf } = await import('./lib/marking.js');
+const { summarize } = await import('./lib/stats.js');
+
+const PORT = Number(process.env.PORT) || 8099;
+const PUBLIC = path.join(ROOT, 'public');
+// As an add-on, only Home Assistant's proxy may connect. Unset, anyone on the network can.
+const ALLOW_FROM = process.env.ALLOW_FROM;
+const MAX_BODY = 8 * 1024 * 1024;
+const TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+};
+const history = new History(path.resolve(ROOT, process.env.DATA_DIR || 'data', 'sessions'));
+
+const API = {
+  'POST /api/passage': generatePassage,
+  'POST /api/mark': markAndSave,
+  'POST /api/override': override,
+  'GET /api/history': () => summarize(history.list()),
+  'GET /api/session': async (query) => {
+    const session = await history.get(query.get('id'));
+    if (!session) throw new UserError('That session wasn’t found.', 404);
+    return { ...session, score: scoreOf(session.marks) };
+  },
+};
+
+/** The parts of a session the page supplies. Checked before paying for an AI call. */
+function readSession({ passage, level, tense, page, shot, strokes }) {
+  const nums = (...list) => list.every(Number.isFinite);
+  const ok = LEVELS.includes(level) && Object.hasOwn(TENSES, tense)
+    && nums(page?.w, page?.h) && nums(shot?.x, shot?.y, shot?.scale) && shot.scale > 0
+    && Array.isArray(strokes) && strokes.length > 0
+    && strokes.every((s) => Array.isArray(s?.pts) && s.pts.length > 0
+      && s.pts.every((p) => Array.isArray(p) && p.length === 3 && nums(...p)));
+  if (!ok) throw new UserError('The session details are incomplete. Reload the page and try again.');
+  return {
+    text: passage, level, tense,
+    page: { w: page.w, h: page.h }, shot: { x: shot.x, y: shot.y, scale: shot.scale },
+    strokes: strokes.map((s) => ({ pts: s.pts })),
+  };
+}
+
+async function markAndSave(body) {
+  const session = readSession(body);
+  const result = await markHandwriting(body);
+  let id = null;
+  try {
+    id = await history.add({ ...session, translation: result.translation, marks: result.marks });
+  } catch (err) {
+    // Still show the marks; the page says the session wasn't saved.
+    console.error(`Couldn't save the session: ${err.message}`);
+  }
+  return { ...result, id };
+}
+
+async function override({ id, index, on }) {
+  const session = await history.setOverride(id, index, on === true);
+  if (!session) throw new UserError('That word wasn’t found.', 404);
+  return { score: scoreOf(session.marks) };
+}
+
+function sendJson(res, status, body) {
+  res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(body));
+}
+
+async function readJson(req) {
+  // Requiring JSON makes browsers preflight cross-site calls, which we never
+  // approve, so other websites can't spend the API key through your browser.
+  if (!(req.headers['content-type'] || '').startsWith('application/json')) {
+    throw new UserError('Expected application/json.', 415);
+  }
+  const parts = [];
+  let size = 0;
+  for await (const part of req) {
+    size += part.length;
+    if (size > MAX_BODY) throw new UserError('Request is too large.', 413);
+    parts.push(part);
+  }
+  let body;
+  try {
+    body = JSON.parse(Buffer.concat(parts).toString('utf8'));
+  } catch {
+    throw new UserError('Invalid JSON.');
+  }
+  if (!body || typeof body !== 'object') throw new UserError('Invalid JSON.');
+  return body;
+}
+
+async function serveStatic(pathname, res) {
+  const file = path.join(PUBLIC, pathname === '/' ? 'index.html' : pathname);
+  const type = TYPES[path.extname(file)];
+  if (!file.startsWith(PUBLIC + path.sep) || !type) return sendJson(res, 404, { error: 'Not found.' });
+  try {
+    const data = await readFile(file);
+    res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache' });
+    res.end(data);
+  } catch {
+    sendJson(res, 404, { error: 'Not found.' });
+  }
+}
+
+const server = http.createServer(async (req, res) => {
+  if (ALLOW_FROM && req.socket.remoteAddress !== ALLOW_FROM) return sendJson(res, 403, { error: 'Open this from Home Assistant.' });
+  const started = Date.now();
+  let pathname = '';
+  try {
+    pathname = decodeURIComponent(req.url.split('?')[0]);
+    if (pathname === '/health') return sendJson(res, 200, { ok: true });
+    const route = `${req.method} ${pathname}`;
+    const handler = Object.hasOwn(API, route) ? API[route] : null;
+    if (!handler) {
+      if (req.method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed.' });
+      return await serveStatic(pathname, res);
+    }
+    const input = req.method === 'POST' ? await readJson(req) : new URL(req.url, 'http://localhost').searchParams;
+    sendJson(res, 200, await handler(input));
+    console.log(`${pathname} ok ${Date.now() - started}ms`);
+  } catch (err) {
+    const known = err instanceof UserError;
+    console.error(`${pathname} failed ${Date.now() - started}ms: ${known ? err.message : err.stack}`);
+    if (!res.headersSent) {
+      sendJson(res, known ? err.status : 500, { error: known ? err.message : 'Something went wrong on the server.' });
+    }
+  }
+});
+
+console.log(`${await history.load()} saved sessions loaded.`);
+
+server.listen(PORT, '0.0.0.0', () => {
+  if (ALLOW_FROM) console.log('Dictée is running. Open it from the Home Assistant sidebar.');
+  else console.log('Dictée server running. Open one of these on the iPad:');
+  for (const list of ALLOW_FROM ? [] : Object.values(os.networkInterfaces())) {
+    for (const a of list) {
+      if (a.family === 'IPv4' && !a.internal) console.log(`  http://${a.address}:${PORT}`);
+    }
+  }
+  if (!process.env.ANTHROPIC_API_KEY) {
+    console.warn('WARNING: ANTHROPIC_API_KEY is not set. Add it to .env (or the add-on’s Configuration tab) and restart.');
+  }
+});
+
+for (const signal of ['SIGTERM', 'SIGINT']) {
+  process.on(signal, () => {
+    server.close(() => process.exit(0));
+    server.closeAllConnections();
+  });
+}
