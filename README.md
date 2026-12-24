@@ -1,6 +1,6 @@
 # Dictée
 
-Hear a short French sentence, write it with Apple Pencil, and get it marked.
+Hear a short French sentence, write it with Apple Pencil or type it, and get it marked.
 
 ## Install in Home Assistant
 
@@ -35,7 +35,7 @@ Each marked session is saved as one file in `data/sessions/` (word marks, score 
 strokes). Copy that folder to back it up or move it; delete a file and restart to remove a session.
 Set `DATA_DIR` to keep it somewhere else.
 
-If the app misread a word, tap it on the review screen and choose "I wrote this correctly", so it
+If the app misread your handwriting, tap it on the review screen and choose "I wrote this correctly", so it
 doesn't count as your mistake.
 
 Tap any word on the review screen for its English meaning, and **Show translation** for the whole

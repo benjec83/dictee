@@ -45,14 +45,16 @@ export function renderHistory(root, data, onOpen) {
     : note('Words you miss two or more times will appear here.'));
 
   const { misread, words } = data.reading;
-  add('How well the app reads your writing', note(
-    `You corrected the app on ${misread} of ${words} words. The goal is fewer than 1 in 20.`));
+  if (words) {
+    add('How well the app reads your writing', note(
+      `You corrected the app on ${misread} of ${words} handwritten words. The goal is fewer than 1 in 20.`));
+  }
 
   const error = el('p', { className: 'error' });
   error.setAttribute('role', 'alert');
   add('Sessions', error, ...data.sessions.map((s) => el('button', { className: 'session', onclick: () => onOpen(s.id, error) },
     el('span', { className: 'when', textContent: when(s.date) }),
     el('span', { className: 'text' }, el('span', { textContent: s.text, lang: 'fr' }),
-      el('br'), el('span', { className: 'hint', textContent: `${s.level} · ${s.tense}` })),
+      el('br'), el('span', { className: 'hint', textContent: `${s.level} · ${s.tense}${s.input === 'keyboard' ? ' · typed' : ''}` })),
     el('strong', { textContent: s.score.percent === null ? '–' : `${s.score.percent}%` }))));
 }

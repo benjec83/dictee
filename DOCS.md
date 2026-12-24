@@ -4,7 +4,8 @@
 
 1. On the **Configuration** tab, paste your Anthropic API key and save.
 2. On the **Info** tab, start the add-on and turn on **Show in sidebar**.
-3. On the iPad, open Home Assistant in Safari and choose **Dictée** in the sidebar.
+3. Open Home Assistant in a browser (Safari on an iPad) and choose **Dictée** in the sidebar.
+4. On the writing screen, choose **Pen** or **Keyboard**. The app remembers your choice on each device.
 
 Settings changes take effect after a restart of the add-on.
 

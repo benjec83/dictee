@@ -1,8 +1,8 @@
 name: Dictée
-version: "0.2.0"
+version: "0.3.0"
 slug: dictee
 url: https://github.com/benjec83/dictee
-description: French dictée practice for iPad and Apple Pencil, marked by Claude
+description: French dictée practice by Apple Pencil or keyboard, marked by Claude
 arch:
   - aarch64
   - amd64

@@ -13,7 +13,8 @@ const PAUSE_BETWEEN_READS = 1500;
 
 // ---------------------------------------------------------------- settings
 
-const settings = { level: 'A2', tenses: ['présent'], voice: '', speed: 1, spacing: 95 };
+// Without a touchscreen there's no Pencil, so start with typing.
+const settings = { input: navigator.maxTouchPoints > 0 ? 'pen' : 'keyboard', level: 'A2', tenses: ['présent'], voice: '', speed: 1, spacing: 95 };
 try {
   Object.assign(settings, JSON.parse(localStorage.getItem('dictee-settings')));
 } catch { /* first run, or storage unavailable */ }
@@ -88,8 +89,8 @@ function fillVoices() {
   if (voices.some((v) => v.uri === settings.voice)) select.value = settings.voice;
   else if (voices.length) select.value = voices[0].uri;
   $('voice-note').textContent = voices.length
-    ? 'For a more natural voice: iPad Settings › Accessibility › Read & Speak (or Spoken Content) › Voices › French.'
-    : 'No French voice found yet. Add one in iPad Settings › Accessibility › Read & Speak (or Spoken Content) › Voices › French.';
+    ? 'For a more natural voice on iPad: Settings › Accessibility › Read & Speak (or Spoken Content) › Voices › French.'
+    : 'No French voice found yet. Add one in your device’s settings. On iPad: Settings › Accessibility › Read & Speak (or Spoken Content) › Voices › French.';
 }
 speech.onVoicesChanged(fillVoices);
 fillVoices();
@@ -125,7 +126,7 @@ $('create').onclick = () => create($('setup-error'), $('create'));
 $('again').onclick = () => create($('review-error'), $('again'));
 $('change').onclick = () => { stop(); if (review.fromHistory) openHistory(); else show('setup'); };
 $('quit').onclick = () => {
-  if (pad.strokes.length && !confirm('Leave this dictée? Your writing will be lost.')) return;
+  if ((pad.strokes.length || $('typed').value.trim()) && !confirm('Leave this dictée? Your answer will be lost.')) return;
   stop();
   show('setup');
 };
@@ -173,7 +174,7 @@ function updatePlayer(problem) {
   $('back').disabled = !(pos > 0 && steps[pos - 1].kind === 'chunk');
   $('hint').textContent = problem
     || (!step ? 'First you hear the whole sentence. Just listen.'
-      : step.kind === 'full' ? (playing ? 'Just listen.' : 'Now it’s read in chunks, twice each. Write as you hear it.')
+      : step.kind === 'full' ? (playing ? 'Just listen.' : `Now it’s read in chunks, twice each. ${settings.input === 'keyboard' ? 'Type' : 'Write'} as you hear it.`)
       : step.kind === 'chunk' ? `Chunk ${step.n} of ${chunks}. Take your time.`
       : 'Check your work, then tap Done.');
 }
@@ -202,14 +203,39 @@ const pad = new InkPad($('ink'), { spacing: settings.spacing, onChange: updateTo
 
 function updateTools() {
   $('undo').disabled = !pad.canUndo;
-  $('done').disabled = !pad.strokes.length;
+  $('done').disabled = settings.input === 'keyboard' ? !$('typed').value.trim() : !pad.strokes.length;
 }
+/** 'pen', 'eraser' or 'keyboard'. Switching keeps what's already written or typed. */
 function setTool(tool) {
-  pad.tool = tool;
-  $('pen').setAttribute('aria-pressed', tool === 'pen');
-  $('eraser').setAttribute('aria-pressed', tool === 'eraser');
+  const typing = tool === 'keyboard';
+  if (!typing) pad.tool = tool;
+  settings.input = typing ? 'keyboard' : 'pen';
+  save();
+  for (const id of ['pen', 'eraser', 'keyboard']) $(id).setAttribute('aria-pressed', tool === id);
+  for (const id of ['ink', 'eraser', 'undo', 'lines']) $(id).hidden = typing;
+  for (const id of ['typed', 'accents']) $(id).hidden = !typing;
+  if (typing) $('typed').focus(); else pad.resize(); // it can't be measured while hidden
+  updateTools();
 }
-$('pen').onclick = () => setTool('pen');
+$('keyboard').onclick = () => { setTool('keyboard'); updatePlayer(); };
+$('typed').oninput = updateTools;
+for (const letter of 'éèêëàâîïôùûüçœæ') {
+  const b = document.createElement('button');
+  b.className = 'quiet';
+  b.textContent = letter;
+  b.onpointerdown = (e) => e.preventDefault(); // keep the cursor in the text
+  b.onclick = () => {
+    const box = $('typed');
+    box.focus();
+    // execCommand keeps the browser's own undo working.
+    if (!document.execCommand('insertText', false, letter)) {
+      box.setRangeText(letter, box.selectionStart, box.selectionEnd, 'end');
+      updateTools();
+    }
+  };
+  $('accents').append(b);
+}
+$('pen').onclick = () => { setTool('pen'); updatePlayer(); };
 $('eraser').onclick = () => setTool('eraser');
 $('undo').onclick = () => pad.undo();
 $('spacing').value = settings.spacing;
@@ -225,7 +251,8 @@ function startWriting() {
   $('write-error').textContent = '';
   show('write');
   pad.clear();
-  setTool('pen');
+  $('typed').value = '';
+  setTool(settings.input);
   updatePlayer();
 }
 
@@ -233,16 +260,25 @@ $('done').onclick = async () => {
   stop();
   updatePlayer();
   $('write-error').textContent = '';
+  const typing = settings.input === 'keyboard';
+  $('marking-text').textContent = typing ? 'Checking your answer…' : 'Reading your handwriting…';
   $('marking').hidden = false;
   try {
-    const { data: image, ...place } = pad.snapshot();
     const { text, level, tense } = session;
-    const saved = { page: pad.page, shot: place, strokes: pad.strokes };
-    const result = await post('api/mark', { passage: text, level, tense, image, ...saved });
+    let saved, answer;
+    if (typing) {
+      saved = { input: 'keyboard' };
+      answer = { typed: $('typed').value };
+    } else {
+      const { data: image, ...place } = pad.snapshot();
+      saved = { page: pad.page, shot: place, strokes: pad.strokes };
+      answer = { image, ...saved };
+    }
+    const result = await post('api/mark', { passage: text, level, tense, ...answer });
     startReview({ text, ...saved, ...result });
     if (!result.id) $('review-error').textContent = 'This session couldn’t be saved to your history.';
   } catch (err) {
-    $('write-error').textContent = `${err.message} Your writing is still here.`;
+    $('write-error').textContent = `${err.message} Your answer is still here.`;
   } finally {
     $('marking').hidden = true;
   }
@@ -250,10 +286,10 @@ $('done').onclick = async () => {
 
 // ---------------------------------------------------------------- review
 
-let review = null; // { id, text, marks, strokes, page, fromHistory }
+let review = null; // { id, text, marks, typed, strokes, page, fromHistory }
 let selected = -1;
 
-function startReview({ id, text, translation, page, shot, strokes, marks, score }, fromHistory = false) {
+function startReview({ id, text, translation, input, page, shot, strokes, marks, score }, fromHistory = false) {
   // Image pixels -> page units.
   for (const m of marks) {
     if (m.box) {
@@ -263,7 +299,10 @@ function startReview({ id, text, translation, page, shot, strokes, marks, score 
       };
     }
   }
-  review = { id, text, strokes, page, fromHistory, marks: attachStrokes(marks, strokes) };
+  const typed = input === 'keyboard';
+  review = { id, text, typed, strokes, page, fromHistory, marks: typed ? marks : attachStrokes(marks, strokes) };
+  $('marked').hidden = typed;
+  $('typed-marks').hidden = !typed;
   selected = marks.findIndex((m) => typeOf(m) !== 'correct');
   $('change').textContent = fromHistory ? 'Back to history' : 'Change settings';
   $('again').hidden = fromHistory;
@@ -330,7 +369,8 @@ function renderReview() {
       const base = m.base ? `, from ${m.base}${m.baseMeaning ? ` (${m.baseMeaning})` : ''}` : '';
       line(`${m.expected}: “${m.meaning}”${base}`, 'meaning');
     }
-    if (m.type !== 'correct' && review.id) {
+    // Typed answers can't be misread, so there's nothing to correct.
+    if (m.type !== 'correct' && review.id && !review.typed) {
       const b = document.createElement('button');
       b.textContent = m.override ? 'Undo my correction'
         : m.type === 'extra' ? 'I didn’t write this'
@@ -342,7 +382,20 @@ function renderReview() {
   } else {
     line('Everything is correct. Tap a word to see how it was read.');
   }
-  drawReview();
+  if (review.typed) showTyped(); else drawReview();
+}
+
+/** The typed answer with its marks, in place of the handwriting. */
+function showTyped() {
+  $('typed-marks').replaceChildren(...review.marks.flatMap((m, i) => {
+    const b = document.createElement('button');
+    b.textContent = m.type === 'missing' ? '‸' : m.written;
+    if (m.type === 'missing') b.setAttribute('aria-label', `Missing: ${m.expected}`);
+    b.className = `${m.type}${i === selected ? ' selected' : ''}`;
+    b.style.setProperty('--c', TYPES[styleKey(m)].color);
+    b.onclick = () => select(i);
+    return [b, ' '];
+  }));
 }
 
 /** Tells the server the app misread a word (or takes that back). */
@@ -363,7 +416,7 @@ async function correct(index, on, button) {
 }
 
 function drawReview() {
-  if (!review || $('review').hidden) return;
+  if (!review || review.typed || $('review').hidden) return;
   const ctx = fitView($('marked'), review.page);
   drawInk(ctx, review.strokes);
   drawMarks(ctx, review.marks, selected, styleKey);

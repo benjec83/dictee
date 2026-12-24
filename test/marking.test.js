@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { tokenize, countWords, reconcile } from '../lib/marking.js';
+import { tokenize, countWords, reconcile, align } from '../lib/marking.js';
 
 const size = { width: 1000, height: 200 };
 const box = { x1: 10, y1: 10, x2: 60, y2: 40 };
@@ -70,4 +70,28 @@ test('meanings attach to words, and bad ones are ignored', () => {
   assert.equal(marks[2].meaning, 'the');
   assert.equal('base' in marks[2], false);
   assert.deepEqual([0, 3, 4].map((i) => 'meaning' in marks[i]), [false, false, false]);
+});
+
+const typed = (passage, text) => {
+  const tokens = tokenize(passage);
+  return reconcile(tokens, align(tokens, text), {}).marks.map((m) => `${m.written}>${m.expected}:${m.type}`);
+};
+
+test('a typed answer lines up with the passage', () => {
+  const p = "Les enfants ont mangé des pommes à l'école.";
+  assert.ok(typed(p, "les enfants ont mangé des pommes à l’école .").every((m) => m.endsWith(':correct')));
+  assert.deepEqual(typed(p, 'Les enfants on mangé pomme a lecole').slice(2), [
+    'on>ont:spelling', 'mangé>mangé:correct', '>des:missing', 'pomme>pommes:spelling', 'a>à:accent',
+    "lecole>l'école:spelling", '>.:missing',
+  ]);
+  assert.deepEqual(typed('Il dort.', 'Il ne dort pas.'), [
+    'Il>Il:correct', 'ne>:extra', 'dort>dort:correct', 'pas>:extra', '.>.:correct',
+  ]);
+  assert.equal(typed('Il dort.', '').filter((m) => m.endsWith(':missing')).length, 3);
+});
+
+test('typed: a wrong word is one mistake, and a split word stays together', () => {
+  assert.deepEqual(typed('Il a un chat', 'Il a ou chat')[2], 'ou>un:spelling');
+  assert.deepEqual(typed("Aujourd'hui il dort", 'Aujourd hui il dort')[0], "Aujourd hui>Aujourd'hui:spelling");
+  assert.deepEqual(typed('Attends…', 'attends...').map((m) => m.split(':')[1]), ['correct', 'correct']);
 });

@@ -21,7 +21,7 @@ if (process.env.OPTIONS_FILE) {
   if (options.mark_effort) process.env.MARK_EFFORT = options.mark_effort;
 }
 
-const { generatePassage, markHandwriting, UserError, LEVELS, TENSES } = await import('./lib/ai.js');
+const { generatePassage, markHandwriting, markTyped, UserError, LEVELS, TENSES } = await import('./lib/ai.js');
 const { History } = await import('./lib/history.js');
 const { scoreOf } = await import('./lib/marking.js');
 const { summarize } = await import('./lib/stats.js');
@@ -51,9 +51,11 @@ const API = {
 };
 
 /** The parts of a session the page supplies. Checked before paying for an AI call. */
-function readSession({ passage, level, tense, page, shot, strokes }) {
+function readSession({ passage, level, tense, page, shot, strokes, typed }) {
   const nums = (...list) => list.every(Number.isFinite);
-  const ok = LEVELS.includes(level) && Object.hasOwn(TENSES, tense)
+  const known = LEVELS.includes(level) && Object.hasOwn(TENSES, tense);
+  if (known && typed !== undefined) return { text: passage, level, tense, input: 'keyboard' };
+  const ok = known
     && nums(page?.w, page?.h) && nums(shot?.x, shot?.y, shot?.scale) && shot.scale > 0
     && Array.isArray(strokes) && strokes.length > 0
     && strokes.every((s) => Array.isArray(s?.pts) && s.pts.length > 0
@@ -68,7 +70,7 @@ function readSession({ passage, level, tense, page, shot, strokes }) {
 
 async function markAndSave(body) {
   const session = readSession(body);
-  const result = await markHandwriting(body);
+  const result = await (session.input === 'keyboard' ? markTyped(body) : markHandwriting(body));
   let id = null;
   try {
     id = await history.add({ ...session, translation: result.translation, marks: result.marks });

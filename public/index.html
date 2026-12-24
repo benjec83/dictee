@@ -15,7 +15,7 @@
 <main id="setup" class="screen">
   <div class="card">
     <h1>Dictée</h1>
-    <p class="sub">One short sentence, 5 to 8 words. Listen, then write it by hand.</p>
+    <p class="sub">One short sentence, 5 to 8 words. Listen, then write or type it.</p>
 
     <h2 id="level-label">Level</h2>
     <div class="chips" id="levels" role="group" aria-labelledby="level-label"></div>
@@ -45,18 +45,22 @@
     <span id="hint" class="hint" role="status"></span>
     <button id="quit" class="quiet">Exit</button>
   </header>
-  <div class="paper" id="paper"><canvas id="ink"></canvas></div>
+  <div class="paper" id="paper"><canvas id="ink"></canvas>
+    <textarea id="typed" lang="fr" maxlength="600" aria-label="Your answer" placeholder="Type what you hear"
+      autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" hidden></textarea></div>
   <footer class="bar">
     <div class="seg" role="group" aria-label="Tool">
       <button id="pen" aria-pressed="true">Pen</button>
       <button id="eraser" aria-pressed="false">Eraser</button>
+      <button id="keyboard" aria-pressed="false">Keyboard</button>
     </div>
     <button id="undo" class="quiet">Undo</button>
-    <label class="slider">Lines <input id="spacing" type="range" min="60" max="150" step="5"></label>
+    <div id="accents" class="accents" role="group" aria-label="Accented letters" lang="fr" hidden></div>
+    <label class="slider" id="lines">Lines <input id="spacing" type="range" min="60" max="150" step="5"></label>
     <span id="write-error" class="error" role="alert"></span>
     <button id="done" class="primary">Done</button>
   </footer>
-  <div id="marking" class="overlay" hidden><p>Reading your handwriting…</p></div>
+  <div id="marking" class="overlay" hidden><p id="marking-text"></p></div>
 </main>
 
 <main id="review" class="screen" hidden>
@@ -68,7 +72,8 @@
     <button id="change" class="quiet">Change settings</button>
     <button id="again" class="primary">Another one</button>
   </header>
-  <div class="paper" id="review-paper"><canvas id="marked"></canvas></div>
+  <div class="paper" id="review-paper"><canvas id="marked"></canvas>
+    <p id="typed-marks" class="typed-marks" lang="fr" hidden></p></div>
   <section class="results">
     <p id="answer" class="answer" lang="fr"></p>
     <div class="translate">
