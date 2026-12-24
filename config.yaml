@@ -1,5 +1,5 @@
 name: Dictée
-version: "0.4.1"
+version: "0.4.2"
 slug: dictee
 url: https://github.com/benjec83/dictee
 description: French dictée practice by Apple Pencil or keyboard, marked by AI
@@ -13,11 +13,8 @@ panel_title: Dictée
 # History goes in the add-on's own config folder, so it can be reached over
 # Samba and is included in backups.
 map:
-  - addon_config:rw
+  - app_config:rw
   - media:rw # Home Assistant's AIs only accept images from here
 homeassistant_api: true
-options:
-  mark_effort: medium
 schema:
   anthropic_api_key: password?
-  mark_effort: list(low|medium|high|xhigh|max)

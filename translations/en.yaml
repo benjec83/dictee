@@ -1,7 +1,6 @@
 configuration:
   anthropic_api_key:
     name: Anthropic API key
-    description: Create one at platform.claude.com. It stays on this Home Assistant machine.
-  mark_effort:
-    name: Marking effort
-    description: How hard Claude works when reading your handwriting. Not used by other AIs. Higher is slower and costs more.
+    description: >-
+      Only needed to use Claude. Create one at platform.claude.com. It stays on this Home Assistant machine.
+      To choose which AI to use, open Dictée and tap Settings.

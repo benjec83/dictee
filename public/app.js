@@ -11,7 +11,7 @@ const TENSES = ['présent', 'passé composé', 'imparfait', 'futur simple', 'fut
 const SPEEDS = [0.75, 1, 1.25];
 const PAUSE_BETWEEN_READS = 1500;
 
-// ---------------------------------------------------------------- settings
+// ---------------------------------------------------------------- this device's settings
 
 // Without a touchscreen there's no Pencil, so start with typing.
 const settings = { input: navigator.maxTouchPoints > 0 ? 'pen' : 'keyboard', level: 'A2', tenses: ['présent'], voice: '', speed: 1, spacing: 95 };
@@ -99,36 +99,57 @@ $('test-voice').onclick = () => say('Bonjour ! Prenez votre stylo, nous allons c
 
 const say = (text) => speech.say(text, { uri: $('voice').value, rate: settings.speed });
 
-// Which AI to use. Saved on the server, and only offered when there's a choice.
-async function loadAIs() {
-  let data;
-  try { data = await request('api/ai'); } catch { return; }
-  for (const [id, key] of [['ai-sentences', 'sentences'], ['ai-marking', 'marking']]) {
-    const select = $(id);
-    select.replaceChildren(...data.options.map((o) => {
-      const limit = !o.ready ? ' (needs an API key)' : key === 'marking' && !o.images ? ' (typed answers only)' : '';
-      return new Option(o.name + limit, o.id);
-    }));
-    if (!data.options.some((o) => o.id === data[key])) select.append(new Option(`${data[key]} (not available)`, data[key]));
-    select.value = data[key];
-    select.onchange = async () => {
-      $('setup-error').textContent = '';
-      try {
-        await post('api/ai', { sentences: $('ai-sentences').value, marking: $('ai-marking').value });
-      } catch (err) {
-        $('setup-error').textContent = err.message;
-        loadAIs(); // show what's really in use
-      }
-    };
+// ---------------------------------------------------------------- settings screen
+// Saved on the server, so they apply on every device.
+
+const EFFORTS = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Maximum' };
+const CHOICES = { sentences: $('ai-sentences'), marking: $('ai-marking'), effort: $('ai-effort') };
+const RECHECK = 10_000;
+let recheck;
+
+async function loadSettings() {
+  clearTimeout(recheck);
+  $('ai-retry').disabled = true;
+  try {
+    const data = await request('api/settings');
+    for (const key of ['sentences', 'marking']) {
+      CHOICES[key].replaceChildren(...data.options.map((o) => {
+        const limit = !o.ready ? ' (needs an API key)' : key === 'marking' && !o.images ? ' (typed answers only)' : '';
+        return new Option(o.name + limit, o.id);
+      }));
+      if (!data.options.some((o) => o.id === data[key])) CHOICES[key].append(new Option(`${data[key]} (not available)`, data[key]));
+    }
+    CHOICES.effort.replaceChildren(...Object.entries(EFFORTS).map(([id, name]) => new Option(name, id)));
+    for (const key in CHOICES) CHOICES[key].value = data[key];
+    $('version').textContent = `Version ${data.version}`;
+    $('ai-problem').textContent = data.problem;
+    $('ai-retry').hidden = !data.problem;
+    // Home Assistant can take minutes to start, so keep looking while this screen is open.
+    if (data.starting && !$('settings').hidden) recheck = setTimeout(loadSettings, RECHECK);
+  } catch (err) {
+    $('settings-error').textContent = err.message;
+  } finally {
+    $('ai-retry').disabled = false;
   }
-  $('version').textContent = `Version ${data.version}`;
-  $('ai-problem').textContent = data.problem;
-  $('ai-retry').hidden = !data.problem;
-  // Run on a computer there's only Claude, so there's nothing to choose.
-  $('ai').hidden = data.options.length < 2 && !data.problem && data.sentences === 'claude' && data.marking === 'claude';
 }
-$('ai-retry').onclick = loadAIs;
-loadAIs();
+for (const key in CHOICES) {
+  CHOICES[key].onchange = async () => {
+    $('settings-error').textContent = '';
+    try {
+      await post('api/settings', { [key]: CHOICES[key].value });
+    } catch (err) {
+      await loadSettings(); // show what's really in use
+      $('settings-error').textContent = err.message;
+    }
+  };
+}
+$('ai-retry').onclick = loadSettings;
+$('open-settings').onclick = () => {
+  $('settings-error').textContent = '';
+  show('settings');
+  loadSettings();
+};
+$('close-settings').onclick = () => { clearTimeout(recheck); show('setup'); };
 
 // ---------------------------------------------------------------- session
 

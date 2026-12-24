@@ -12,8 +12,8 @@ Settings changes take effect after a restart of the add-on.
 
 ## Choosing the AI
 
-If Home Assistant has an AI Task (Google Gemini, OpenAI, Ollama and others add one), the setup screen
-shows an **AI** section. Choose one AI to write the sentences and one to mark your answers. The choice
+If Home Assistant has an AI Task (Google Gemini, OpenAI, Ollama and others add one), you can
+use it in Dictée. Open Dictée, tap **Settings**, and choose one AI to write the sentences and one to mark your answers. The choice
 applies on all your devices.
 
 Reading handwriting is the hard part: the AI must be able to see images, and some quietly correct your

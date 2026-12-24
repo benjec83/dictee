@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.2
+
+- New **Settings** screen in Dictée for the choice of AI and the marking effort, which used to be on the setup screen and the Configuration tab
+- Says when Home Assistant is still starting up, and lists your AIs as soon as it's ready
+
 ## 0.4.1
 
 - The setup screen now says why no other AIs are listed, instead of hiding the choice

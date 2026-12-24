@@ -18,7 +18,6 @@ if (existsSync(ENV_FILE)) process.loadEnvFile(ENV_FILE);
 if (process.env.OPTIONS_FILE) {
   const options = JSON.parse(readFileSync(process.env.OPTIONS_FILE, 'utf8'));
   if (options.anthropic_api_key) process.env.ANTHROPIC_API_KEY = options.anthropic_api_key.trim();
-  if (options.mark_effort) process.env.MARK_EFFORT = options.mark_effort;
 }
 
 const { generatePassage, markHandwriting, markTyped, markFix, UserError, LEVELS, TENSES } = await import('./lib/ai.js');
@@ -47,8 +46,8 @@ const API = {
   'POST /api/mark': markAndSave,
   'POST /api/override': override,
   'POST /api/fix': fix,
-  'GET /api/ai': async () => ({ ...await listAIs(), ...choice, version: VERSION }),
-  'POST /api/ai': chooseAI,
+  'GET /api/settings': async () => ({ ...await listAIs(), ...choice, version: VERSION }),
+  'POST /api/settings': changeSettings,
   'GET /api/history': () => summarize(history.list()),
   'GET /api/session': async (query) => {
     const session = await history.get(query.get('id'));
@@ -57,17 +56,19 @@ const API = {
   },
 };
 
-// Which AI does what: 'claude' or a Home Assistant AI Task entity. One choice for all devices.
-const AI_FILE = path.join(DATA, 'ai.json');
-const choice = { sentences: 'claude', marking: 'claude' };
+// Shared by all devices. `sentences` and `marking` are 'claude' or a Home
+// Assistant AI Task entity; `effort` is how hard Claude works on handwriting.
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+const SETTINGS_FILE = path.join(DATA, 'ai.json');
+const choice = { sentences: 'claude', marking: 'claude', effort: process.env.MARK_EFFORT || 'medium' };
 try {
-  Object.assign(choice, JSON.parse(readFileSync(AI_FILE, 'utf8')));
+  Object.assign(choice, JSON.parse(readFileSync(SETTINGS_FILE, 'utf8')));
 } catch { /* not chosen yet */ }
 
-/** `problem` says why an add-on has nothing but Claude to offer. */
+/** `problem` says why an add-on has nothing but Claude to offer; `starting` means it should clear by itself. */
 async function listAIs() {
   const options = [{ id: 'claude', name: 'Claude', images: true, ready: Boolean(process.env.ANTHROPIC_API_KEY) }];
-  let problem = '';
+  let problem = '', starting = false;
   if (homeassistant.available()) {
     try {
       for (const ai of await homeassistant.listAIs()) options.push({ ...ai, ready: true });
@@ -75,21 +76,32 @@ async function listAIs() {
         problem = 'Home Assistant has no AI Task that can write text. In Settings › Devices & services, open your AI (such as Google Gemini) and add an AI Task to it.';
       }
     } catch (err) {
-      problem = `Couldn’t get the list of AIs from Home Assistant: ${err.message}`;
+      starting = Boolean(err.starting);
+      problem = starting ? `${err.message}. Your other AIs will appear here when it’s ready.`
+        : `Couldn’t get the list of AIs from Home Assistant: ${err.message}`;
     }
   } else if (process.env.OPTIONS_FILE) {
     problem = 'Home Assistant hasn’t given this app access to its AIs. Try uninstalling and reinstalling the app.';
   }
   if (problem) console.warn(problem);
-  return { options, problem };
+  return { options, problem, starting };
 }
 
-async function chooseAI({ sentences, marking }) {
+/** Changes any of the settings; the rest stay as they are. */
+async function changeSettings({ sentences, marking, effort }) {
   const { options } = await listAIs();
-  if (![sentences, marking].every((id) => options.some((o) => o.id === id))) throw new UserError('That AI isn’t available.');
-  Object.assign(choice, { sentences, marking });
-  await writeFile(AI_FILE, JSON.stringify(choice));
-  return choice;
+  const change = {};
+  for (const [key, id] of [['sentences', sentences], ['marking', marking]]) {
+    if (id === undefined) continue;
+    if (!options.some((o) => o.id === id)) throw new UserError('That AI isn’t available.');
+    change[key] = id;
+  }
+  if (effort !== undefined) {
+    if (!EFFORTS.includes(effort)) throw new UserError('Unknown effort.');
+    change.effort = effort;
+  }
+  await writeFile(SETTINGS_FILE, JSON.stringify({ ...choice, ...change }));
+  return Object.assign(choice, change);
 }
 
 /** The parts of a session the page supplies. Checked before paying for an AI call. */
@@ -113,7 +125,7 @@ function readSession({ passage, level, tense, page, shot, strokes, typed }) {
 async function markAndSave(body) {
   const session = readSession(body);
   const ai = choice.marking;
-  const result = await (session.input === 'keyboard' ? markTyped(body, ai) : markHandwriting(body, ai));
+  const result = await (session.input === 'keyboard' ? markTyped(body, ai) : markHandwriting(body, ai, choice.effort));
   const name = ai === 'claude' ? 'Claude' : (await listAIs()).options.find((o) => o.id === ai)?.name || ai;
   let id = null;
   try {
@@ -138,7 +150,7 @@ async function fix(body) {
   if (body.typed === undefined) readSession({ ...session, ...body });
   const targets = toFix(session.marks);
   if (!targets.length) throw new UserError('There’s nothing left to fix.');
-  const marks = await markFix(targets.map((i) => session.marks[i]), session.text, body, choice.marking);
+  const marks = await markFix(targets.map((i) => session.marks[i]), session.text, body, choice.marking, choice.effort);
   const words = marks.filter((m) => m.expected);
   const fixed = targets.filter((_, k) => words[k].type === 'correct');
   try {
