@@ -114,13 +114,16 @@ async function loadSettings() {
     const data = await request('api/settings');
     for (const key of ['sentences', 'marking']) {
       CHOICES[key].replaceChildren(...data.options.map((o) => {
-        const limit = !o.ready ? ' (needs an API key)' : key === 'marking' && !o.images ? ' (typed answers only)' : '';
+        const limit = key === 'marking' && !o.images ? ' (typed answers only)' : '';
         return new Option(o.name + limit, o.id);
       }));
-      if (!data.options.some((o) => o.id === data[key])) CHOICES[key].append(new Option(`${data[key]} (not available)`, data[key]));
+      if (!data.options.some((o) => o.id === data[key])) {
+        CHOICES[key].append(new Option(!data[key] ? 'None available' : `${data[key]} (not available)`, data[key]));
+      }
     }
     CHOICES.effort.replaceChildren(...Object.entries(EFFORTS).map(([id, name]) => new Option(name, id)));
     for (const key in CHOICES) CHOICES[key].value = data[key];
+    $('effort').hidden = !data.options.some((o) => o.id === 'claude');
     $('version').textContent = `Version ${data.version}`;
     $('ai-problem').textContent = data.problem;
     $('ai-retry').hidden = !data.problem;

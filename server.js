@@ -14,11 +14,9 @@ const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const ENV_FILE = path.join(ROOT, '.env');
 // Real environment variables win over .env.
 if (existsSync(ENV_FILE)) process.loadEnvFile(ENV_FILE);
-// Home Assistant writes the add-on's settings here at every start.
-if (process.env.OPTIONS_FILE) {
-  const options = JSON.parse(readFileSync(process.env.OPTIONS_FILE, 'utf8'));
-  if (options.anthropic_api_key) process.env.ANTHROPIC_API_KEY = options.anthropic_api_key.trim();
-}
+// Set in the Dockerfile. As an add-on, the AIs are the ones set up in Home
+// Assistant; run on a computer, it's Claude with your own key.
+const IS_ADDON = Boolean(process.env.HOME_ASSISTANT);
 
 const { generatePassage, markHandwriting, markTyped, markFix, UserError, LEVELS, TENSES } = await import('./lib/ai.js');
 const { History } = await import('./lib/history.js');
@@ -42,11 +40,14 @@ const DATA = path.resolve(ROOT, process.env.DATA_DIR || 'data');
 const history = new History(path.join(DATA, 'sessions'));
 
 const API = {
-  'POST /api/passage': (body) => generatePassage(body, choice.sentences),
+  'POST /api/passage': async (body) => generatePassage(body, await aiFor('sentences')),
   'POST /api/mark': markAndSave,
   'POST /api/override': override,
   'POST /api/fix': fix,
-  'GET /api/settings': async () => ({ ...await listAIs(), ...choice, version: VERSION }),
+  'GET /api/settings': async () => {
+    const list = await listAIs();
+    return { ...list, ...inUse(list.options), version: VERSION };
+  },
   'POST /api/settings': changeSettings,
   'GET /api/history': () => summarize(history.list()),
   'GET /api/session': async (query) => {
@@ -65,26 +66,45 @@ try {
   Object.assign(choice, JSON.parse(readFileSync(SETTINGS_FILE, 'utf8')));
 } catch { /* not chosen yet */ }
 
-/** `problem` says why an add-on has nothing but Claude to offer; `starting` means it should clear by itself. */
+/**
+ * The AIs to choose from. `problem` says why Home Assistant's are missing, and
+ * `starting` means that should clear by itself.
+ */
 async function listAIs() {
-  const options = [{ id: 'claude', name: 'Claude', images: true, ready: Boolean(process.env.ANTHROPIC_API_KEY) }];
-  let problem = '', starting = false;
-  if (homeassistant.available()) {
-    try {
-      for (const ai of await homeassistant.listAIs()) options.push({ ...ai, ready: true });
-      if (options.length === 1) {
-        problem = 'Home Assistant has no AI Task that can write text. In Settings › Devices & services, open your AI (such as Google Gemini) and add an AI Task to it.';
-      }
-    } catch (err) {
-      starting = Boolean(err.starting);
-      problem = starting ? `${err.message}. Your other AIs will appear here when it’s ready.`
-        : `Couldn’t get the list of AIs from Home Assistant: ${err.message}`;
+  if (!IS_ADDON) return { options: [{ id: 'claude', name: 'Claude', images: true }], problem: '', starting: false };
+  let options = [], problem = '', starting = false;
+  try {
+    if (!homeassistant.available()) throw new Error('it hasn’t given this app access. Try restarting the app');
+    options = await homeassistant.listAIs();
+    if (!options.length) {
+      problem = 'Home Assistant has no AI Task that can write text. In Settings › Devices & services, open your AI (such as Google Gemini) and add an AI Task to it.';
     }
-  } else if (process.env.OPTIONS_FILE) {
-    problem = 'Home Assistant hasn’t given this app access to its AIs. Try uninstalling and reinstalling the app.';
+  } catch (err) {
+    starting = Boolean(err.starting);
+    problem = starting ? `${err.message}. Your AIs will appear here when it’s ready.`
+      : `Couldn’t get the list of AIs from Home Assistant: ${err.message}.`;
   }
   if (problem) console.warn(problem);
   return { options, problem, starting };
+}
+
+/** The choices, using the first suitable AI until one is chosen. */
+function inUse(options) {
+  const use = (id, suits) => (IS_ADDON && id === 'claude' ? options.find(suits)?.id ?? '' : id);
+  return {
+    ...choice,
+    sentences: use(choice.sentences, () => true),
+    marking: use(choice.marking, (o) => o.images),
+  };
+}
+
+/** The AI for a job: 'sentences' or 'marking'. */
+async function aiFor(job) {
+  if (!IS_ADDON || choice[job] !== 'claude') return choice[job];
+  const { options, problem } = await listAIs();
+  const id = inUse(options)[job];
+  if (!id) throw new UserError(problem || 'None of your AIs can read images. Choose one in Settings.', 503);
+  return id;
 }
 
 /** Changes any of the settings; the rest stay as they are. */
@@ -124,7 +144,7 @@ function readSession({ passage, level, tense, page, shot, strokes, typed }) {
 
 async function markAndSave(body) {
   const session = readSession(body);
-  const ai = choice.marking;
+  const ai = await aiFor('marking');
   const result = await (session.input === 'keyboard' ? markTyped(body, ai) : markHandwriting(body, ai, choice.effort));
   const name = ai === 'claude' ? 'Claude' : (await listAIs()).options.find((o) => o.id === ai)?.name || ai;
   let id = null;
@@ -150,7 +170,7 @@ async function fix(body) {
   if (body.typed === undefined) readSession({ ...session, ...body });
   const targets = toFix(session.marks);
   if (!targets.length) throw new UserError('There’s nothing left to fix.');
-  const marks = await markFix(targets.map((i) => session.marks[i]), session.text, body, choice.marking, choice.effort);
+  const marks = await markFix(targets.map((i) => session.marks[i]), session.text, body, body.typed === undefined ? await aiFor('marking') : null, choice.effort);
   const words = marks.filter((m) => m.expected);
   const fixed = targets.filter((_, k) => words[k].type === 'correct');
   try {
@@ -238,8 +258,8 @@ server.listen(PORT, '0.0.0.0', () => {
       if (a.family === 'IPv4' && !a.internal) console.log(`  http://${a.address}:${PORT}`);
     }
   }
-  if (!process.env.ANTHROPIC_API_KEY) {
-    console.warn('WARNING: ANTHROPIC_API_KEY is not set. Add it to .env (or the add-on’s Configuration tab) and restart.');
+  if (!IS_ADDON && !process.env.ANTHROPIC_API_KEY) {
+    console.warn('WARNING: ANTHROPIC_API_KEY is not set. Add it to .env and restart.');
   }
 });
 

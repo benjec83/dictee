@@ -2,7 +2,8 @@
 
 ## 0.4.2
 
-- New **Settings** screen in Dictée for the choice of AI and the marking effort, which used to be on the setup screen and the Configuration tab
+- New **Settings** screen in Dictée for the choice of AI, which used to be on the setup screen
+- Dictée now uses only the AIs set up in Home Assistant, so the Claude key and the Configuration tab are gone. To use Claude, add Home Assistant's Anthropic integration.
 - Says when Home Assistant is still starting up, and lists your AIs as soon as it's ready
 
 ## 0.4.1

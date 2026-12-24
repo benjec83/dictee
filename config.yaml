@@ -16,5 +16,3 @@ map:
   - app_config:rw
   - media:rw # Home Assistant's AIs only accept images from here
 homeassistant_api: true
-schema:
-  anthropic_api_key: password?

@@ -1,6 +1,0 @@
-configuration:
-  anthropic_api_key:
-    name: Anthropic API key
-    description: >-
-      Only needed to use Claude. Create one at platform.claude.com. It stays on this Home Assistant machine.
-      To choose which AI to use, open Dictée and tap Settings.

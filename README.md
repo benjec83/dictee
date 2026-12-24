@@ -50,4 +50,4 @@ sentence. Both are saved with the session; sessions marked before this was added
 - `lib/history.js`, `lib/stats.js`: saved sessions, and the numbers on the History screen
 - `public/`: the page (`ink.js` pen canvas, `speech.js` voice, `review.js` marks)
 - `npm test`: marking, history and stats tests
-- `config.yaml`, `Dockerfile`, `repository.yaml`, `translations/`: Home Assistant packaging
+- `config.yaml`, `Dockerfile`, `repository.yaml`: Home Assistant packaging
