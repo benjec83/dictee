@@ -7,6 +7,11 @@
 3. Open Home Assistant in a browser (Safari on an iPad) and choose **Dictée** in the sidebar.
 4. On the writing screen, choose **Pen** or **Keyboard**. The app remembers your choice on each device.
 
+## Length and chunk size
+
+On the first screen, choose how long the sentences are and how many words are read at a time. More words
+at a time means more to remember before you write. A sentence that fits in one chunk is read whole.
+
 ## Choosing the AI
 
 Open Dictée, tap **Settings**, and choose one AI to write the sentences and one to mark your answers. The

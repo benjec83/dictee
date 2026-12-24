@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { extractJson, matches } from '../lib/json.js';
-import { boxesFit } from '../lib/ai.js';
+import { boxesFit, chunksFit } from '../lib/ai.js';
 
 test('finds and checks JSON in a chatty reply', () => {
   assert.deepEqual(extractJson('Sure!\n```json\n{"a": [1]}\n```\nDone.'), { a: [1] });
@@ -19,4 +19,13 @@ test('boxes are only used when they sit on the ink', () => {
   assert.equal(boxesFit(at(0), strokes, shot), true);
   assert.equal(boxesFit(at(300), strokes, shot), false);
   assert.equal(boxesFit([{ box: null }], strokes, shot), false);
+});
+
+test('chunks must be about the size asked for', () => {
+  assert.ok(chunksFit([3, 2, 2], 'small'));
+  assert.ok(chunksFit([4, 2], 'small')); // one over is fine
+  assert.equal(chunksFit([5, 3], 'small'), false);
+  assert.ok(chunksFit([7], 'large'));
+  assert.ok(chunksFit([9, 8], 'large'));
+  assert.equal(chunksFit([4, 4, 5, 4], 'large'), false);
 });

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.0
+
+- Choose the sentence length: short (5–8 words), medium (9–12) or long (13–20)
+- Choose how many words are read at a time: 2–3, 4–6 or 7–10
+
 ## 0.4.2
 
 - New **Settings** screen in Dictée for the choice of AI, which used to be on the setup screen

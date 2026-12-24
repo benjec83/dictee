@@ -1,7 +1,7 @@
 import { InkPad, drawInk, fitView } from './ink.js';
 import * as speech from './speech.js';
 import { attachStrokes, drawMarks, markAt, TYPES } from './review.js';
-import { typeOf, toFix } from './shared.js';
+import { typeOf, toFix, LENGTHS, CHUNKS } from './shared.js';
 import { renderHistory } from './history.js';
 
 const $ = (id) => document.getElementById(id);
@@ -14,7 +14,7 @@ const PAUSE_BETWEEN_READS = 1500;
 // ---------------------------------------------------------------- this device's settings
 
 // Without a touchscreen there's no Pencil, so start with typing.
-const settings = { input: navigator.maxTouchPoints > 0 ? 'pen' : 'keyboard', level: 'A2', tenses: ['présent'], voice: '', speed: 1, spacing: 95 };
+const settings = { input: navigator.maxTouchPoints > 0 ? 'pen' : 'keyboard', level: 'A2', tenses: ['présent'], length: 'short', chunkSize: 'medium', voice: '', speed: 1, spacing: 95 };
 try {
   Object.assign(settings, JSON.parse(localStorage.getItem('dictee-settings')));
 } catch { /* first run, or storage unavailable */ }
@@ -67,6 +67,10 @@ toggles($('tenses'), TENSES, (v) => settings.tenses.includes(v), (v) => {
     settings.tenses = set.size ? [...set] : [v]; // always keep at least one
   }
 });
+toggles($('lengths'), Object.keys(LENGTHS), (v) => settings.length === v, (v) => { settings.length = v; },
+  (v) => `${v[0].toUpperCase()}${v.slice(1)} (${LENGTHS[v].join('–')} words)`);
+toggles($('chunk-sizes'), Object.keys(CHUNKS), (v) => settings.chunkSize === v, (v) => { settings.chunkSize = v; },
+  (v) => CHUNKS[v].join('–'));
 // The same speed setting appears on the writing and review screens.
 const speedToggles = ['speeds', 'review-speeds'].map((id) => toggles($(id), SPEEDS,
   (v) => settings.speed === v,
@@ -167,7 +171,9 @@ async function create(errorBox, button) {
   button.disabled = true;
   button.textContent = 'Writing a sentence…';
   try {
-    session = await post('api/passage', { level: settings.level, tenses: settings.tenses, recent });
+    session = await post('api/passage', {
+      level: settings.level, tenses: settings.tenses, length: settings.length, chunkSize: settings.chunkSize, recent,
+    });
     recent.push(session.text);
     if (recent.length > 10) recent.shift();
     startWriting();
@@ -362,8 +368,8 @@ $('done').onclick = async () => {
       startReview({ text: fixing.text, ...saved, ...result }, { parent: fixing });
       return;
     }
-    const { text, level, tense } = session;
-    const result = await post('api/mark', { passage: text, level, tense, ...answer });
+    const { text, level, tense, chunkSize } = session;
+    const result = await post('api/mark', { passage: text, level, tense, chunkSize, ...answer });
     startReview({ text, ...saved, ...result });
     if (!result.id) $('review-error').textContent = 'This session couldn’t be saved to your history.';
   } catch (err) {

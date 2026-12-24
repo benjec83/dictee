@@ -22,7 +22,7 @@ const { generatePassage, markHandwriting, markTyped, markFix, UserError, LEVELS,
 const { History } = await import('./lib/history.js');
 const { scoreOf } = await import('./lib/marking.js');
 const { summarize } = await import('./lib/stats.js');
-const { toFix } = await import('./public/shared.js');
+const { toFix, CHUNKS } = await import('./public/shared.js');
 const homeassistant = await import('./lib/homeassistant.js');
 
 const PORT = Number(process.env.PORT) || 8099;
@@ -125,10 +125,11 @@ async function changeSettings({ sentences, marking, effort }) {
 }
 
 /** The parts of a session the page supplies. Checked before paying for an AI call. */
-function readSession({ passage, level, tense, page, shot, strokes, typed }) {
+function readSession({ passage, level, tense, chunkSize, page, shot, strokes, typed }) {
   const nums = (...list) => list.every(Number.isFinite);
   const known = LEVELS.includes(level) && Object.hasOwn(TENSES, tense);
-  if (known && typed !== undefined) return { text: passage, level, tense, input: 'keyboard' };
+  if (!Object.hasOwn(CHUNKS, chunkSize)) chunkSize = undefined; // left out of the saved file
+  if (known && typed !== undefined) return { text: passage, level, tense, chunkSize, input: 'keyboard' };
   const ok = known
     && nums(page?.w, page?.h) && nums(shot?.x, shot?.y, shot?.scale) && shot.scale > 0
     && Array.isArray(strokes) && strokes.length > 0
@@ -136,7 +137,7 @@ function readSession({ passage, level, tense, page, shot, strokes, typed }) {
       && s.pts.every((p) => Array.isArray(p) && p.length === 3 && nums(...p)));
   if (!ok) throw new UserError('The session details are incomplete. Reload the page and try again.');
   return {
-    text: passage, level, tense,
+    text: passage, level, tense, chunkSize,
     page: { w: page.w, h: page.h }, shot: { x: shot.x, y: shot.y, scale: shot.scale },
     strokes: strokes.map((s) => ({ pts: s.pts })),
   };
