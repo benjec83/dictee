@@ -1,5 +1,5 @@
 name: Dictée
-version: "0.4.0"
+version: "0.4.1"
 slug: dictee
 url: https://github.com/benjec83/dictee
 description: French dictée practice by Apple Pencil or keyboard, marked by AI

@@ -121,8 +121,13 @@ async function loadAIs() {
       }
     };
   }
-  $('ai').hidden = data.options.length < 2 && data.sentences === 'claude' && data.marking === 'claude';
+  $('version').textContent = `Version ${data.version}`;
+  $('ai-problem').textContent = data.problem;
+  $('ai-retry').hidden = !data.problem;
+  // Run on a computer there's only Claude, so there's nothing to choose.
+  $('ai').hidden = data.options.length < 2 && !data.problem && data.sentences === 'claude' && data.marking === 'claude';
 }
+$('ai-retry').onclick = loadAIs;
 loadAIs();
 
 // ---------------------------------------------------------------- session

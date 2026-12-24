@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1
+
+- The setup screen now says why no other AIs are listed, instead of hiding the choice
+- Shows the app's version on the setup screen and in the log
+
 ## 0.4.0
 
 - Fix step: after marking, rewrite just the words you missed and have them checked again

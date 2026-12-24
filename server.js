@@ -32,6 +32,7 @@ const PORT = Number(process.env.PORT) || 8099;
 const PUBLIC = path.join(ROOT, 'public');
 // As an add-on, only Home Assistant's proxy may connect. Unset, anyone on the network can.
 const ALLOW_FROM = process.env.ALLOW_FROM;
+const VERSION = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
 const MAX_BODY = 8 * 1024 * 1024;
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -46,7 +47,7 @@ const API = {
   'POST /api/mark': markAndSave,
   'POST /api/override': override,
   'POST /api/fix': fix,
-  'GET /api/ai': async () => ({ options: await listAIs(), ...choice }),
+  'GET /api/ai': async () => ({ ...await listAIs(), ...choice, version: VERSION }),
   'POST /api/ai': chooseAI,
   'GET /api/history': () => summarize(history.list()),
   'GET /api/session': async (query) => {
@@ -63,20 +64,28 @@ try {
   Object.assign(choice, JSON.parse(readFileSync(AI_FILE, 'utf8')));
 } catch { /* not chosen yet */ }
 
+/** `problem` says why an add-on has nothing but Claude to offer. */
 async function listAIs() {
   const options = [{ id: 'claude', name: 'Claude', images: true, ready: Boolean(process.env.ANTHROPIC_API_KEY) }];
+  let problem = '';
   if (homeassistant.available()) {
     try {
       for (const ai of await homeassistant.listAIs()) options.push({ ...ai, ready: true });
+      if (options.length === 1) {
+        problem = 'Home Assistant has no AI Task that can write text. In Settings › Devices & services, open your AI (such as Google Gemini) and add an AI Task to it.';
+      }
     } catch (err) {
-      console.error(`Couldn't list Home Assistant's AIs: ${err.message}`);
+      problem = `Couldn’t get the list of AIs from Home Assistant: ${err.message}`;
     }
+  } else if (process.env.OPTIONS_FILE) {
+    problem = 'Home Assistant hasn’t given this app access to its AIs. Try uninstalling and reinstalling the app.';
   }
-  return options;
+  if (problem) console.warn(problem);
+  return { options, problem };
 }
 
 async function chooseAI({ sentences, marking }) {
-  const options = await listAIs();
+  const { options } = await listAIs();
   if (![sentences, marking].every((id) => options.some((o) => o.id === id))) throw new UserError('That AI isn’t available.');
   Object.assign(choice, { sentences, marking });
   await writeFile(AI_FILE, JSON.stringify(choice));
@@ -105,7 +114,7 @@ async function markAndSave(body) {
   const session = readSession(body);
   const ai = choice.marking;
   const result = await (session.input === 'keyboard' ? markTyped(body, ai) : markHandwriting(body, ai));
-  const name = ai === 'claude' ? 'Claude' : (await listAIs()).find((o) => o.id === ai)?.name || ai;
+  const name = ai === 'claude' ? 'Claude' : (await listAIs()).options.find((o) => o.id === ai)?.name || ai;
   let id = null;
   try {
     id = await history.add({ ...session, ai: name, translation: result.translation, marks: result.marks });
@@ -206,7 +215,8 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-console.log(`${await history.load()} saved sessions loaded.`);
+console.log(`Dictée ${VERSION}. ${await history.load()} saved sessions loaded.`);
+await listAIs(); // puts any problem in the log at startup
 
 server.listen(PORT, '0.0.0.0', () => {
   if (ALLOW_FROM) console.log('Dictée is running. Open it from the Home Assistant sidebar.');
