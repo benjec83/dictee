@@ -44,10 +44,10 @@ export function renderHistory(root, data, onOpen) {
     ? table(['Word', 'Missed', 'Seen', 'Right since'], data.words.map((w) => [w.word, w.missed, w.seen, w.rightSince]))
     : note('Words you miss two or more times will appear here.'));
 
-  const { misread, words } = data.reading;
-  if (words) {
-    add('How well the app reads your writing', note(
-      `You corrected the app on ${misread} of ${words} handwritten words. The goal is fewer than 1 in 20.`));
+  if (data.readers.length) {
+    add('How well the app reads your writing',
+      table(['AI', 'Words read', 'You corrected'], data.readers.map((r) => [r.ai, r.words, r.misread])),
+      note('The goal is fewer than 1 correction in 20 words.'));
   }
 
   const error = el('p', { className: 'error' });

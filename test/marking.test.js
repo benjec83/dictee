@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { tokenize, countWords, reconcile, align } from '../lib/marking.js';
+import { tokenize, countWords, reconcile, align, mergeFix } from '../lib/marking.js';
+import { toFix } from '../public/shared.js';
 
 const size = { width: 1000, height: 200 };
 const box = { x1: 10, y1: 10, x2: 60, y2: 40 };
@@ -94,4 +95,22 @@ test('typed: a wrong word is one mistake, and a split word stays together', () =
   assert.deepEqual(typed('Il a un chat', 'Il a ou chat')[2], 'ou>un:spelling');
   assert.deepEqual(typed("Aujourd'hui il dort", 'Aujourd hui il dort')[0], "Aujourd hui>Aujourd'hui:spelling");
   assert.deepEqual(typed('Attends…', 'attends...').map((m) => m.split(':')[1]), ['correct', 'correct']);
+});
+
+test('Fix step: keeps the first explanation, and notices a new mistake', () => {
+  const words = [
+    { expected: 'ont', written: 'on', type: 'homophone', reason: 'verb avoir', meaning: 'have', punct: false },
+    { expected: 'des', written: '', type: 'missing', reason: 'left out', meaning: 'some', punct: false },
+    { expected: 'pommes', written: 'pomme', type: 'agreement', reason: 'plural', punct: false },
+  ];
+  const fix = (text) => {
+    const tokens = words.map((m, index) => ({ index, text: m.expected, punct: false }));
+    return mergeFix(words, reconcile(tokens, align(tokens, text), {}).marks);
+  };
+  assert.deepEqual(fix('ont, des, pommes.').map((m) => m.type), ['correct', 'correct', 'correct']);
+  const r = fix('on de pomes');
+  assert.deepEqual(r.map((m) => m.type), ['homophone', 'spelling', 'spelling']);
+  assert.deepEqual(r.map((m) => m.reason), ['verb avoir', 'Spelling error', 'plural']);
+  assert.equal(r[0].meaning, 'have');
+  assert.deepEqual(toFix([{ ...words[0] }, { ...words[1], fixed: true }, { ...words[2], override: true }, { expected: '.', punct: true, type: 'missing' }]), [0]);
 });

@@ -1,7 +1,7 @@
 import { InkPad, drawInk, fitView } from './ink.js';
 import * as speech from './speech.js';
 import { attachStrokes, drawMarks, markAt, TYPES } from './review.js';
-import { typeOf } from './shared.js';
+import { typeOf, toFix } from './shared.js';
 import { renderHistory } from './history.js';
 
 const $ = (id) => document.getElementById(id);
@@ -99,9 +99,36 @@ $('test-voice').onclick = () => say('Bonjour ! Prenez votre stylo, nous allons c
 
 const say = (text) => speech.say(text, { uri: $('voice').value, rate: settings.speed });
 
+// Which AI to use. Saved on the server, and only offered when there's a choice.
+async function loadAIs() {
+  let data;
+  try { data = await request('api/ai'); } catch { return; }
+  for (const [id, key] of [['ai-sentences', 'sentences'], ['ai-marking', 'marking']]) {
+    const select = $(id);
+    select.replaceChildren(...data.options.map((o) => {
+      const limit = !o.ready ? ' (needs an API key)' : key === 'marking' && !o.images ? ' (typed answers only)' : '';
+      return new Option(o.name + limit, o.id);
+    }));
+    if (!data.options.some((o) => o.id === data[key])) select.append(new Option(`${data[key]} (not available)`, data[key]));
+    select.value = data[key];
+    select.onchange = async () => {
+      $('setup-error').textContent = '';
+      try {
+        await post('api/ai', { sentences: $('ai-sentences').value, marking: $('ai-marking').value });
+      } catch (err) {
+        $('setup-error').textContent = err.message;
+        loadAIs(); // show what's really in use
+      }
+    };
+  }
+  $('ai').hidden = data.options.length < 2 && data.sentences === 'claude' && data.marking === 'claude';
+}
+loadAIs();
+
 // ---------------------------------------------------------------- session
 
 let session = null; // { text, chunks, level, tense }
+let fixing = null; // in the Fix step: the review whose missed words are being rewritten
 const recent = []; // this visit only, so sentences don't repeat
 
 async function create(errorBox, button) {
@@ -124,11 +151,16 @@ async function create(errorBox, button) {
 }
 $('create').onclick = () => create($('setup-error'), $('create'));
 $('again').onclick = () => create($('review-error'), $('again'));
-$('change').onclick = () => { stop(); if (review.fromHistory) openHistory(); else show('setup'); };
+$('change').onclick = () => {
+  stop();
+  if (review.parent) openReview(review.parent);
+  else if (review.fromHistory) openHistory();
+  else show('setup');
+};
 $('quit').onclick = () => {
   if ((pad.strokes.length || $('typed').value.trim()) && !confirm('Leave this dictée? Your answer will be lost.')) return;
   stop();
-  show('setup');
+  if (fixing) openReview(fixing); else show('setup');
 };
 
 // ---------------------------------------------------------------- playback
@@ -165,17 +197,20 @@ function updatePlayer(problem) {
   const step = steps[pos];
   const next = steps[pos + 1];
   const chunks = steps.length - 2;
+  const part = fixing ? 'word' : 'chunk';
   $('play').textContent = playing ? 'Stop'
     : !next ? 'Final read again'
     : next.kind === 'full' ? 'Listen'
     : next.kind === 'final' ? 'Final read'
-    : pos === 0 ? 'Start dictation' : `Next chunk (${next.n} of ${chunks})`;
+    : pos === 0 && !fixing ? 'Start dictation' : `Next ${part} (${next.n} of ${chunks})`;
   $('replay').disabled = pos < 0;
   $('back').disabled = !(pos > 0 && steps[pos - 1].kind === 'chunk');
+  $('back').textContent = `Back a ${part}`;
   $('hint').textContent = problem
+    || (fixing && step?.kind !== 'chunk' ? `${settings.input === 'keyboard' ? 'Type' : 'Write'} only the missing words, in order.` : '')
     || (!step ? 'First you hear the whole sentence. Just listen.'
       : step.kind === 'full' ? (playing ? 'Just listen.' : `Now it’s read in chunks, twice each. ${settings.input === 'keyboard' ? 'Type' : 'Write'} as you hear it.`)
-      : step.kind === 'chunk' ? `Chunk ${step.n} of ${chunks}. Take your time.`
+      : step.kind === 'chunk' ? `${fixing ? 'Word' : 'Chunk'} ${step.n} of ${chunks}. Take your time.`
       : 'Check your work, then tap Done.');
 }
 
@@ -241,13 +276,19 @@ $('undo').onclick = () => pad.undo();
 $('spacing').value = settings.spacing;
 $('spacing').oninput = (e) => { settings.spacing = pad.spacing = Number(e.target.value); pad.draw(); save(); };
 
-function startWriting() {
+/** A new dictée, or the Fix step for `target`: only its missed words. */
+function startWriting(target = null) {
+  fixing = target;
+  const text = fixing ? fixing.text : session.text;
+  const parts = fixing ? toFix(fixing.marks).map((i) => fixing.marks[i].expected) : session.chunks;
   steps = [
-    { kind: 'full', text: session.text },
-    ...session.chunks.map((text, i) => ({ kind: 'chunk', text, n: i + 1 })),
-    { kind: 'final', text: session.text },
+    { kind: 'full', text },
+    ...parts.map((part, i) => ({ kind: 'chunk', text: part, n: i + 1 })),
+    { kind: 'final', text },
   ];
   pos = -1;
+  $('gaps').hidden = !fixing;
+  if (fixing) showGaps(fixing.marks);
   $('write-error').textContent = '';
   show('write');
   pad.clear();
@@ -255,6 +296,19 @@ function startWriting() {
   setTool(settings.input);
   updatePlayer();
 }
+
+/** The sentence with a numbered gap for each word to rewrite. */
+function showGaps(marks) {
+  const missed = toFix(marks);
+  $('gaps').replaceChildren(...marks.flatMap((m, i) => {
+    if (!m.expected) return [];
+    if (!missed.includes(i)) return [m.expected, ' '];
+    const gap = document.createElement('b');
+    gap.textContent = `${missed.indexOf(i) + 1}. ______`;
+    return [gap, ' '];
+  }));
+}
+$('fix').onclick = () => { stop(); startWriting(review.parent || review); };
 
 $('done').onclick = async () => {
   stop();
@@ -264,7 +318,6 @@ $('done').onclick = async () => {
   $('marking-text').textContent = typing ? 'Checking your answer…' : 'Reading your handwriting…';
   $('marking').hidden = false;
   try {
-    const { text, level, tense } = session;
     let saved, answer;
     if (typing) {
       saved = { input: 'keyboard' };
@@ -274,6 +327,13 @@ $('done').onclick = async () => {
       saved = { page: pad.page, shot: place, strokes: pad.strokes };
       answer = { image, ...saved };
     }
+    if (fixing) {
+      const { fixed, ...result } = await post('api/fix', { id: fixing.id, ...answer });
+      for (const i of fixed) fixing.marks[i].fixed = true;
+      startReview({ text: fixing.text, ...saved, ...result }, { parent: fixing });
+      return;
+    }
+    const { text, level, tense } = session;
     const result = await post('api/mark', { passage: text, level, tense, ...answer });
     startReview({ text, ...saved, ...result });
     if (!result.id) $('review-error').textContent = 'This session couldn’t be saved to your history.';
@@ -286,10 +346,10 @@ $('done').onclick = async () => {
 
 // ---------------------------------------------------------------- review
 
-let review = null; // { id, text, marks, typed, strokes, page, fromHistory }
+let review = null; // { id, text, translation, score, marks, typed, strokes, page, fromHistory, parent }
 let selected = -1;
 
-function startReview({ id, text, translation, input, page, shot, strokes, marks, score }, fromHistory = false) {
+function startReview({ id, text, translation, input, page, shot, strokes, marks, score }, { fromHistory = false, parent = null } = {}) {
   // Image pixels -> page units.
   for (const m of marks) {
     if (m.box) {
@@ -300,11 +360,22 @@ function startReview({ id, text, translation, input, page, shot, strokes, marks,
     }
   }
   const typed = input === 'keyboard';
-  review = { id, text, typed, strokes, page, fromHistory, marks: typed ? marks : attachStrokes(marks, strokes) };
+  openReview({
+    id, text, translation, score, typed, strokes, page, fromHistory, parent,
+    marks: typed ? marks : attachStrokes(marks, strokes),
+  });
+}
+
+/** Shows a review. A Fix step result has a `parent`: the review it came from. */
+function openReview(target) {
+  review = target;
+  fixing = null;
+  const { marks, typed, translation, score, parent } = review;
+  const fromHistory = parent ? parent.fromHistory : review.fromHistory;
   $('marked').hidden = typed;
   $('typed-marks').hidden = !typed;
   selected = marks.findIndex((m) => typeOf(m) !== 'correct');
-  $('change').textContent = fromHistory ? 'Back to history' : 'Change settings';
+  $('change').textContent = parent ? 'Back to corrections' : fromHistory ? 'Back to history' : 'Change settings';
   $('again').hidden = fromHistory;
   $('review-error').textContent = '';
   $('translation').textContent = translation || '';
@@ -323,7 +394,9 @@ function showTranslation(on) {
 $('show-translation').onclick = () => showTranslation($('translation').hidden);
 
 function showScore(score) {
-  $('score').textContent = score.total ? `${score.percent}% · ${score.correct} of ${score.total} words` : 'Not scored';
+  review.score = score;
+  $('score').textContent = review.parent ? `Fixed ${score.correct} of ${score.total + score.unclear}`
+    : score.total ? `${score.percent}% · ${score.correct} of ${score.total} words` : 'Not scored';
   $('score-note').textContent = score.unclear
     ? `${score.unclear} unclear ${score.unclear === 1 ? 'word' : 'words'} not counted` : '';
 }
@@ -335,6 +408,12 @@ const styleKey = (m) => {
 
 function renderReview() {
   const { marks } = review;
+  // Needs the saved session, which holds the words to check against.
+  const source = review.parent || review;
+  const left = source.id ? toFix(source.marks).length : 0;
+  $('fix').hidden = !left;
+  $('fix').textContent = review.parent ? `Try ${left} again` : `Fix ${left} ${left === 1 ? 'word' : 'words'}`;
+  $('again').className = left ? 'quiet' : 'primary';
   const used = [...new Set(marks.map(styleKey))];
   $('legend').replaceChildren(...used.map((key) => {
     const s = document.createElement('span');
@@ -362,7 +441,7 @@ function renderReview() {
   };
   if (m) {
     line(m.type === 'correct' ? m.written : `${m.written || '—'} → ${m.expected || '—'}`, 'pair');
-    line(m.type === 'correct' ? 'Correct'
+    line(m.fixed ? `${TYPES[styleKey(m)].label}: ${m.reason}. You fixed this.`.replace('..', '.') : m.type === 'correct' ? 'Correct'
       : m.override ? 'You corrected this. It isn’t counted as a mistake.'
       : `${TYPES[styleKey(m)].label}: ${m.reason}`);
     if (m.meaning) {
@@ -380,7 +459,7 @@ function renderReview() {
       detail.append(b);
     }
   } else {
-    line('Everything is correct. Tap a word to see how it was read.');
+    line(review.parent ? 'All fixed. Well done!' : 'Everything is correct. Tap a word to see how it was read.');
   }
   if (review.typed) showTyped(); else drawReview();
 }
@@ -451,7 +530,7 @@ $('close-history').onclick = () => show('setup');
 async function openSession(id, errorBox) {
   errorBox.textContent = '';
   try {
-    startReview(await request(`api/session?id=${encodeURIComponent(id)}`), true);
+    startReview(await request(`api/session?id=${encodeURIComponent(id)}`), { fromHistory: true });
   } catch (err) {
     errorBox.textContent = err.message;
   }

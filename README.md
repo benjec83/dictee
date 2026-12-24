@@ -43,8 +43,9 @@ sentence. Both are saved with the session; sessions marked before this was added
 
 ## Layout
 
-- `server.js`: static files and the API: `passage`, `mark`, `override`, `history`, `session`; plus `GET health`
+- `server.js`: static files and the API: `passage`, `mark`, `fix`, `override`, `ai`, `history`, `session`; plus `GET health`
 - `lib/ai.js`: prompts and the two Claude calls
+- `lib/homeassistant.js`, `lib/json.js`: the same calls through an AI set up in Home Assistant
 - `lib/marking.js`: decides right/wrong by comparing strings, and scores
 - `lib/history.js`, `lib/stats.js`: saved sessions, and the numbers on the History screen
 - `public/`: the page (`ink.js` pen canvas, `speech.js` voice, `review.js` marks)

@@ -44,7 +44,7 @@ test('stats count errors by type, tense and word, honouring corrections', () => 
     { tense: 'imparfait', sessions: 1, words: 1, correct: 1 },
   ]);
   assert.deepEqual(r.words, [{ word: 'école', missed: 2, seen: 3, rightSince: 1 }]);
-  assert.deepEqual(r.reading, { misread: 2, words: 6 });
+  assert.deepEqual(r.readers, [{ ai: 'Claude', misread: 2, words: 6 }]);
   assert.equal(r.sessions[0].tense, 'imparfait'); // newest first
 });
 

@@ -30,6 +30,15 @@
     </div>
     <p id="voice-note" class="note"></p>
 
+    <div id="ai" hidden>
+      <h2 id="ai-label">AI</h2>
+      <div class="ai" role="group" aria-labelledby="ai-label">
+        <label for="ai-sentences">Writes the sentences</label><select id="ai-sentences"></select>
+        <label for="ai-marking">Marks your answers</label><select id="ai-marking"></select>
+      </div>
+      <p class="note">Applies on all your devices. AIs differ in how well they read handwriting and accents, so check the marks closely after switching.</p>
+    </div>
+
     <button id="create" class="primary big">Create dictée</button>
     <button id="open-history" class="quiet wide">History</button>
     <p id="setup-error" class="error" role="alert"></p>
@@ -45,6 +54,7 @@
     <span id="hint" class="hint" role="status"></span>
     <button id="quit" class="quiet">Exit</button>
   </header>
+  <p id="gaps" class="gaps" lang="fr" hidden></p>
   <div class="paper" id="paper"><canvas id="ink"></canvas>
     <textarea id="typed" lang="fr" maxlength="600" aria-label="Your answer" placeholder="Type what you hear"
       autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" hidden></textarea></div>
@@ -70,6 +80,7 @@
     <strong id="score"></strong>
     <span id="score-note" class="hint"></span>
     <button id="change" class="quiet">Change settings</button>
+    <button id="fix" class="primary" hidden></button>
     <button id="again" class="primary">Another one</button>
   </header>
   <div class="paper" id="review-paper"><canvas id="marked"></canvas>

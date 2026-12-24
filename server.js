@@ -7,7 +7,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { existsSync, readFileSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -21,10 +21,12 @@ if (process.env.OPTIONS_FILE) {
   if (options.mark_effort) process.env.MARK_EFFORT = options.mark_effort;
 }
 
-const { generatePassage, markHandwriting, markTyped, UserError, LEVELS, TENSES } = await import('./lib/ai.js');
+const { generatePassage, markHandwriting, markTyped, markFix, UserError, LEVELS, TENSES } = await import('./lib/ai.js');
 const { History } = await import('./lib/history.js');
 const { scoreOf } = await import('./lib/marking.js');
 const { summarize } = await import('./lib/stats.js');
+const { toFix } = await import('./public/shared.js');
+const homeassistant = await import('./lib/homeassistant.js');
 
 const PORT = Number(process.env.PORT) || 8099;
 const PUBLIC = path.join(ROOT, 'public');
@@ -36,12 +38,16 @@ const TYPES = {
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
 };
-const history = new History(path.resolve(ROOT, process.env.DATA_DIR || 'data', 'sessions'));
+const DATA = path.resolve(ROOT, process.env.DATA_DIR || 'data');
+const history = new History(path.join(DATA, 'sessions'));
 
 const API = {
-  'POST /api/passage': generatePassage,
+  'POST /api/passage': (body) => generatePassage(body, choice.sentences),
   'POST /api/mark': markAndSave,
   'POST /api/override': override,
+  'POST /api/fix': fix,
+  'GET /api/ai': async () => ({ options: await listAIs(), ...choice }),
+  'POST /api/ai': chooseAI,
   'GET /api/history': () => summarize(history.list()),
   'GET /api/session': async (query) => {
     const session = await history.get(query.get('id'));
@@ -49,6 +55,33 @@ const API = {
     return { ...session, score: scoreOf(session.marks) };
   },
 };
+
+// Which AI does what: 'claude' or a Home Assistant AI Task entity. One choice for all devices.
+const AI_FILE = path.join(DATA, 'ai.json');
+const choice = { sentences: 'claude', marking: 'claude' };
+try {
+  Object.assign(choice, JSON.parse(readFileSync(AI_FILE, 'utf8')));
+} catch { /* not chosen yet */ }
+
+async function listAIs() {
+  const options = [{ id: 'claude', name: 'Claude', images: true, ready: Boolean(process.env.ANTHROPIC_API_KEY) }];
+  if (homeassistant.available()) {
+    try {
+      for (const ai of await homeassistant.listAIs()) options.push({ ...ai, ready: true });
+    } catch (err) {
+      console.error(`Couldn't list Home Assistant's AIs: ${err.message}`);
+    }
+  }
+  return options;
+}
+
+async function chooseAI({ sentences, marking }) {
+  const options = await listAIs();
+  if (![sentences, marking].every((id) => options.some((o) => o.id === id))) throw new UserError('That AI isn’t available.');
+  Object.assign(choice, { sentences, marking });
+  await writeFile(AI_FILE, JSON.stringify(choice));
+  return choice;
+}
 
 /** The parts of a session the page supplies. Checked before paying for an AI call. */
 function readSession({ passage, level, tense, page, shot, strokes, typed }) {
@@ -70,10 +103,12 @@ function readSession({ passage, level, tense, page, shot, strokes, typed }) {
 
 async function markAndSave(body) {
   const session = readSession(body);
-  const result = await (session.input === 'keyboard' ? markTyped(body) : markHandwriting(body));
+  const ai = choice.marking;
+  const result = await (session.input === 'keyboard' ? markTyped(body, ai) : markHandwriting(body, ai));
+  const name = ai === 'claude' ? 'Claude' : (await listAIs()).find((o) => o.id === ai)?.name || ai;
   let id = null;
   try {
-    id = await history.add({ ...session, translation: result.translation, marks: result.marks });
+    id = await history.add({ ...session, ai: name, translation: result.translation, marks: result.marks });
   } catch (err) {
     // Still show the marks; the page says the session wasn't saved.
     console.error(`Couldn't save the session: ${err.message}`);
@@ -85,6 +120,24 @@ async function override({ id, index, on }) {
   const session = await history.setOverride(id, index, on === true);
   if (!session) throw new UserError('That word wasn’t found.', 404);
   return { score: scoreOf(session.marks) };
+}
+
+/** Marks a second attempt at the words missed in a saved session. */
+async function fix(body) {
+  const session = await history.get(body.id);
+  if (!session) throw new UserError('That session wasn’t found.', 404);
+  if (body.typed === undefined) readSession({ ...session, ...body });
+  const targets = toFix(session.marks);
+  if (!targets.length) throw new UserError('There’s nothing left to fix.');
+  const marks = await markFix(targets.map((i) => session.marks[i]), session.text, body, choice.marking);
+  const words = marks.filter((m) => m.expected);
+  const fixed = targets.filter((_, k) => words[k].type === 'correct');
+  try {
+    if (fixed.length) await history.setFixed(body.id, fixed);
+  } catch (err) {
+    console.error(`Couldn't save the fixed words: ${err.message}`);
+  }
+  return { marks, fixed, score: scoreOf(marks) };
 }
 
 function sendJson(res, status, body) {

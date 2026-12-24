@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0
+
+- Fix step: after marking, rewrite just the words you missed and have them checked again
+- Choose which AI writes the sentences and which marks your answers: Claude, or any AI Task set up in Home Assistant, such as Google Gemini, OpenAI or Ollama
+
 ## 0.3.0
 
 - Type your answer instead of writing it: tap **Keyboard** on the writing screen, with buttons for accented letters
